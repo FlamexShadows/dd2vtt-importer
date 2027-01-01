@@ -25,6 +25,12 @@ export interface UvttLight {
   intensity: number;
   color: string;
   shadows: boolean;
+  /** Cone angle in degrees; 360 lights all round. */
+  angle: number;
+  /** Which way the cone points, in degrees. */
+  rotation: number;
+  /** Whether the light also lets a player see by it. */
+  vision?: boolean;
 }
 
 export interface UvttData {
@@ -117,12 +123,18 @@ function toLights(value: unknown): UvttLight[] {
     const position = toPoint(raw.position);
     const range = toNumber(raw.range, 0);
     if (!position || range <= 0) continue;
+    // The angle and the direction are optional: a file without them lights
+    // all round, which is what every file did before they were read.
+    const angle = Math.min(360, Math.max(0, toNumber(raw.angle, 360)));
     out.push({
       position,
       range,
       intensity: toNumber(raw.intensity, 1),
       color: typeof raw.color === "string" ? raw.color : "ffffffff",
       shadows: raw.shadows !== false,
+      angle,
+      rotation: toNumber(raw.rotation, 0),
+      vision: typeof raw.vision === "boolean" ? raw.vision : undefined,
     });
   }
   return out;

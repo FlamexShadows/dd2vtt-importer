@@ -5,6 +5,7 @@ import { frameForImage, frameForNewScene, toWorld, worldCellSize } from "../src/
 import { sniffImageType } from "../src/image";
 import {
   buildAllItems,
+  CHROMODYNAMIC_LIGHT_KEY,
   DYNAMIC_FOG_DOORS_KEY,
   DYNAMIC_FOG_LIGHT_KEY,
   IMPORT_KEY,
@@ -57,6 +58,50 @@ describe("parseUvtt", () => {
     expect(data.line_of_sight).toEqual([[{ x: 0, y: 0 }, { x: 2, y: 0 }]]);
     expect(data.objects_line_of_sight).toEqual([]);
     expect(data.image).toBe("AAAA");
+  });
+
+  it("reads a light's angle, direction and vision when the file gives them", () => {
+    const data = parseUvtt(
+      JSON.stringify({
+        resolution: { map_origin: { x: 0, y: 0 }, map_size: { x: 4, y: 4 }, pixels_per_grid: 100 },
+        lights: [
+          { position: { x: 1, y: 1 }, range: 4, intensity: 1, color: "ffffbe50", angle: 45, rotation: 90, vision: true },
+        ],
+      })
+    );
+    expect(data.lights[0].angle).toBe(45);
+    expect(data.lights[0].rotation).toBe(90);
+    expect(data.lights[0].vision).toBe(true);
+  });
+
+  it("lights all round for a file that says nothing about an angle", () => {
+    const data = parseUvtt(
+      JSON.stringify({
+        resolution: { map_origin: { x: 0, y: 0 }, map_size: { x: 4, y: 4 }, pixels_per_grid: 100 },
+        lights: [{ position: { x: 1, y: 1 }, range: 4, intensity: 1, color: "ffffbe50" }],
+      })
+    );
+    expect(data.lights[0].angle).toBe(360);
+    expect(data.lights[0].rotation).toBe(0);
+    expect(data.lights[0].vision).toBeUndefined();
+  });
+
+  it("reads the files the AutoSpired engine writes", () => {
+    // Two files the engine exported: the same room as a .uvtt and as a
+    // .dd2vtt. Both must read here, with the same walls, doors and lights.
+    for (const name of ["engine-room.uvtt", "engine-room.dd2vtt"]) {
+      const data = parseUvtt(readFileSync(`samples/${name}`, "utf8"));
+      expect(data.resolution.pixels_per_grid).toBe(150);
+      expect(data.resolution.map_size).toEqual({ x: 6, y: 2 });
+      expect(data.line_of_sight.length).toBe(1);
+      expect(data.portals.length).toBe(1);
+      expect(data.lights.length).toBe(1);
+      expect(data.lights[0].range).toBe(8);
+      // The engine colours a crypt's torch amber: "ffd99a52" is an opaque
+      // dim amber, so the colour is the LAST six digits, not the first.
+      expect(data.lights[0].color).toBe("ffd99a52");
+      expect(data.lights[0].angle).toBe(360);
+    }
   });
 
   it("rejects files that are not Universal VTT", () => {
@@ -165,6 +210,43 @@ describe("buildAllItems", () => {
       sourceRadius: 0,
       falloff: 0.2,
       lightType: "SECONDARY",
+    });
+  });
+
+  it("gives the light the colour the file gave it", () => {
+    const lights = result.items.filter(isShape);
+    const light = lights[0];
+    // The sample's lights are "ffffbe50" - a warm yellow.
+    expect(light.metadata[CHROMODYNAMIC_LIGHT_KEY]).toMatchObject({ color: "#FFBE50" });
+    // Dynamic Fog does not read the colour, so its own entry is unchanged.
+    expect(light.metadata[DYNAMIC_FOG_LIGHT_KEY]).not.toHaveProperty("color");
+  });
+
+  it("lights all round unless the file names an angle", () => {
+    const lights = result.items.filter(isShape);
+    const light = lights[0];
+    expect(light.metadata[DYNAMIC_FOG_LIGHT_KEY]).toMatchObject({
+      innerAngle: 360,
+      outerAngle: 360,
+    });
+  });
+
+  it("keeps a cone light a cone, pointing where the file says", () => {
+    const cone = parseUvtt(
+      JSON.stringify({
+        resolution: { map_origin: { x: 0, y: 0 }, map_size: { x: 4, y: 4 }, pixels_per_grid: 100 },
+        lights: [
+          { position: { x: 1, y: 1 }, range: 4, intensity: 1, color: "ffffbe50", angle: 45, rotation: 90 },
+        ],
+      })
+    );
+    const built = buildAllItems(cone, frameForNewScene(cone), options);
+    const light = built.items.filter(isShape)[0];
+    expect(light.metadata[DYNAMIC_FOG_LIGHT_KEY]).toMatchObject({
+      innerAngle: 45,
+      outerAngle: 45,
+      rotation: 90,
+      attenuationRadius: 600,
     });
   });
 
